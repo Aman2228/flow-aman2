@@ -45,7 +45,7 @@ RULES:
 - Respect dayStart (${settings.dayStart}) and dayEnd (${settings.dayEnd}), and preserve 20-30% buffer/flex time where possible.
 - Match peak-energy categories to peak hours (${settings.peakStart}–${settings.peakEnd}) when possible.
 - Valid block types: "session", "buffer", "break", "meal", "fixed".
-- Valid category IDs (only for type "session", else ""): ${categories.map((c) => `${c.id} (${c.label},${c.energy})`).join(", ")}.
+- Valid category IDs (only for type "session", else ""): ${categories.map((c) => `${c.id} (${c.label}, ${c.energy})`).join(", ")}.
 - Times must be 24-hour "HH:MM" with end > start.
 - Return ONLY a JSON object:
 {
