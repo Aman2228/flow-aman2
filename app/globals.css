@@ -1431,3 +1431,4 @@ textarea {
 @media (max-width: 720px) {
   .calmRowVisible { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 }
+
