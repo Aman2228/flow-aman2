@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFlowStore } from "../lib/useFlowStore";
 import { generateDayBlocks, getBlocksForDate, regenerateKeepingLogged, shiftBlocks, sortBlocks } from "../lib/planner";
-import { addDays, daysUntil, fromMin, longDate, nowMin, shortDate, todayStr, toMin, uid, weekDates } from "../lib/time";
+import { addDays, daysUntil, fromMin, longDate, shortDate, todayStr, toMin, uid, weekDates } from "../lib/time";
 import DayView from "../components/DayView";
 import Progress from "../components/Progress";
 import LifeLog from "../components/LifeLog";
@@ -22,10 +22,11 @@ const TABS = [
 const UNDO_LIMIT = 20;
 
 const SYNC_LABEL = {
+  local: "Local-only mode (no Supabase keys in this build).",
   idle: "Connecting…",
   syncing: "Saving…",
-  synced: "Synced across devices",
-  offline: "Offline. Changes are kept here and will sync when you are back online.",
+  synced: "Synced",
+  offline: "Offline — saved on this device, will retry automatically.",
 };
 
 export default function HomePage() {
@@ -33,9 +34,10 @@ export default function HomePage() {
   const [tab, setTab] = useState("day");
   const [date, setDate] = useState("");
   const [now, setNow] = useState(null);
+  const [focusMode, setFocusMode] = useState(false);
   const [pendingFeedback, setPendingFeedback] = useState(null);
   const [undoTick, setUndoTick] = useState(0);
-  const undoRef = useRef({}); // { [date]: blocks[][] }
+  const undoRef = useRef({});
 
   const timerApi = useTimer();
 
@@ -53,8 +55,6 @@ export default function HomePage() {
     if (!state || !date) return { blocks: [], draft: true };
     return getBlocksForDate(state, date);
   }, [state, date]);
-
-  // -- Undo -------------------------------------------------------------------
 
   function pushUndo(d, prevBlocks) {
     const stack = undoRef.current[d] || [];
@@ -84,11 +84,11 @@ export default function HomePage() {
     update((s) => ({ ...s, plans: { ...s.plans, [date]: { blocks: prev, updatedAt: Date.now() } } }));
   }
 
-  // -- Plan editing handlers, passed down to DayView as `H` -------------------
-
   const H = useMemo(
     () => ({
       setStatus: (id, status) => commit(blocks.map((b) => (b.id === id ? { ...b, status } : b))),
+
+      replaceBlocks: (nextBlocks) => commit(nextBlocks),
 
       saveBlock: (id, draftFields) =>
         commit(blocks.map((b) => (b.id === id ? { ...b, ...draftFields, status: draftFields.status || undefined } : b))),
@@ -106,8 +106,27 @@ export default function HomePage() {
 
       shiftFrom: (fromMinute, delta) => commit(shiftBlocks(blocks, fromMinute, delta)),
 
-      saveFeedback: (id, draftFields) =>
-        commit(blocks.map((b) => (b.id === id ? { ...b, status: draftFields.status, feedback: draftFields } : b))),
+      saveFeedback: (id, draftFields) => {
+        const target = blocks.find((b) => b.id === id);
+        commit(blocks.map((b) => (b.id === id ? { ...b, status: draftFields.status, feedback: draftFields } : b)));
+        if (draftFields.carryNextStep && draftFields.nextStep?.trim() && target) {
+          const tomorrow = addDays(date, 1);
+          update((s) => ({
+            ...s,
+            tasks: [
+              {
+                id: uid("task"),
+                date: tomorrow,
+                category: target.category || s.categories[0]?.id || "",
+                title: `Follow-up: ${draftFields.nextStep.trim()}`,
+                priority: "important",
+                sessions: 1,
+              },
+              ...s.tasks,
+            ],
+          }));
+        }
+      },
 
       undo,
 
@@ -128,6 +147,19 @@ export default function HomePage() {
           milestones: state.milestones,
         });
         commit(regenerateKeepingLogged(blocks, fresh));
+      },
+
+      lightDay: () => {
+        let keptUnlogged = 0;
+        const trimmed = blocks.filter((b) => {
+          if (b.type !== "session" || b.status) return true;
+          if (keptUnlogged < 3) {
+            keptUnlogged += 1;
+            return true;
+          }
+          return false;
+        });
+        commit(trimmed);
       },
 
       clearDay: () => commit([]),
@@ -161,10 +193,63 @@ export default function HomePage() {
 
       deleteMilestone: (id) => update((s) => ({ ...s, milestones: s.milestones.filter((m) => m.id !== id) })),
 
+      addOutcome: (text) =>
+        update((s) => {
+          const list = s.outcomes?.[date] || [];
+          if (list.length >= 3) return s;
+          return {
+            ...s,
+            outcomes: {
+              ...(s.outcomes || {}),
+              [date]: [...list, { id: uid("out"), text, done: false }],
+            },
+          };
+        }),
+
+      toggleOutcome: (id) =>
+        update((s) => {
+          const list = s.outcomes?.[date] || [];
+          return {
+            ...s,
+            outcomes: {
+              ...(s.outcomes || {}),
+              [date]: list.map((o) => (o.id === id ? { ...o, done: !o.done } : o)),
+            },
+          };
+        }),
+
+      deleteOutcome: (id) =>
+        update((s) => {
+          const list = s.outcomes?.[date] || [];
+          return {
+            ...s,
+            outcomes: {
+              ...(s.outcomes || {}),
+              [date]: list.filter((o) => o.id !== id),
+            },
+          };
+        }),
+
+      addQuickBuffer: () => {
+        const startMin = blocks.length ? toMin(blocks[blocks.length - 1].end) : toMin(state.settings.dayStart);
+        const len = Number(state.settings.bufferMins) || 30;
+        commit([
+          ...blocks,
+          {
+            id: uid("buffer"),
+            type: "buffer",
+            start: fromMin(startMin),
+            end: fromMin(Math.min(1439, startMin + len)),
+            title: "Buffer / flex time",
+            detail: "Absorbs overruns, unexpected messages, or mental fatigue.",
+            category: "",
+          },
+        ]);
+      },
+
       addDisruption: (obj) => {
         update((s) => ({ ...s, disruptions: [{ ...obj, id: uid("dis"), date }, ...s.disruptions] }));
         if (obj.action === "recover") {
-          const sessions = Math.max(1, Math.ceil(Number(obj.minutes || 40) / 40));
           const tomorrow = addDays(date, 1);
           update((s) => ({
             ...s,
@@ -175,7 +260,7 @@ export default function HomePage() {
                 category: obj.affected,
                 title: `Make-up: ${obj.title}`,
                 priority: "important",
-                sessions,
+                sessions: 1,
               },
               ...s.tasks,
             ],
@@ -196,6 +281,7 @@ export default function HomePage() {
   }
 
   const daysLeft = daysUntil(state.settings.examDate);
+  const showSyncBar = !sync.enabled || sync.status !== "synced";
 
   return (
     <main className="app">
@@ -217,66 +303,82 @@ export default function HomePage() {
         <div className="countdown">
           <span className="countNum">{Math.max(0, daysLeft)}</span>
           <span className="countLabel">
-            day{Math.abs(daysLeft) === 1 ? "" : "s"} {daysLeft >= 0 ? "to go" : "since exam day"}
+            day{Math.abs(daysLeft) === 1 ? "" : "s"} {daysLeft >= 0 ? "to go" : "since target date"}
           </span>
         </div>
       </header>
 
-      {sync.enabled && (
+      {showSyncBar && (
         <div className="syncBar">
-          <span className={`syncDot ${sync.status}`} />
-          <span>{SYNC_LABEL[sync.status]}</span>
+          <span className={`syncDot ${sync.enabled ? sync.status : "offline"}`} />
+          <div className="syncText">
+            <span>{SYNC_LABEL[sync.enabled ? sync.status : "local"]}</span>
+            {sync.status === "offline" && sync.error?.message && (
+              <span className="syncReason"> ({sync.error.message})</span>
+            )}
+          </div>
+          {sync.enabled && sync.status === "offline" && (
+            <button className="miniBtn" onClick={sync.retry}>
+              Retry
+            </button>
+          )}
         </div>
       )}
 
-      {saveError && <p className="warnBanner">This browser's storage is full, so your latest change may not be saved. Try clearing old backups.</p>}
+      {saveError && <p className="warnBanner">Browser storage is full, so your latest change may not be saved.</p>}
 
-      <nav className="tabs">
-        {TABS.map((t) => (
-          <button key={t.id} className={tab === t.id ? "on" : ""} onClick={() => setTab(t.id)}>
-            {t.label}
-          </button>
-        ))}
-      </nav>
+      {!focusMode && (
+        <nav className="tabs">
+          {TABS.map((t) => (
+            <button key={t.id} className={tab === t.id ? "on" : ""} onClick={() => setTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      )}
 
       {tab === "day" && (
         <div className="stack">
-          <div className="weekNav">
-            <div className="weekNavTop">
-              <button className="btn" onClick={() => setDate(addDays(date, -7))}>
-                ← Prev week
-              </button>
-              <span className="weekRange">
-                {shortDate(week[0].date)} – {shortDate(week[6].date)}
-              </span>
-              <button className="btn" onClick={() => setDate(addDays(date, 7))}>
-                Next week →
-              </button>
-              <input className="jumpDate" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-            </div>
-            <div className="dayTabs">
-              {week.map((w) => {
-                const stored = state.plans[w.date];
-                const doneCount = stored ? stored.blocks.filter((b) => b.status).length : 0;
-                return (
-                  <button
-                    key={w.date}
-                    className={`dayTab ${w.date === date ? "on" : ""} ${w.date === todayStr() ? "today" : ""}`}
-                    onClick={() => setDate(w.date)}
-                  >
-                    <strong>{w.dayName}</strong>
-                    <span>{w.label}</span>
-                    <span className="dayCount">{doneCount > 0 ? `${doneCount} logged` : ""}</span>
+          {!focusMode && (
+            <>
+              <div className="weekNav">
+                <div className="weekNavTop">
+                  <button className="btn" onClick={() => setDate(addDays(date, -7))}>
+                    ← Prev week
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                  <span className="weekRange">
+                    {shortDate(week[0].date)} – {shortDate(week[6].date)}
+                  </span>
+                  <button className="btn" onClick={() => setDate(addDays(date, 7))}>
+                    Next week →
+                  </button>
+                  <input className="jumpDate" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+                </div>
+                <div className="dayTabs">
+                  {week.map((w) => {
+                    const stored = state.plans[w.date];
+                    const doneCount = stored ? stored.blocks.filter((b) => b.status).length : 0;
+                    return (
+                      <button
+                        key={w.date}
+                        className={`dayTab ${w.date === date ? "on" : ""} ${w.date === todayStr() ? "today" : ""}`}
+                        onClick={() => setDate(w.date)}
+                      >
+                        <strong>{w.dayName}</strong>
+                        <span>{w.label}</span>
+                        <span className="dayCount">{doneCount > 0 ? `${doneCount} logged` : ""}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-          <h1 className="dayHeading">
-            {longDate(date)}
-            {isToday && <span className="todayTag">Today</span>}
-          </h1>
+              <h1 className="dayHeading">
+                {longDate(date)}
+                {isToday && <span className="todayTag">Today</span>}
+              </h1>
+            </>
+          )}
 
           <DayView
             date={date}
@@ -285,6 +387,8 @@ export default function HomePage() {
             draft={draft}
             isToday={isToday}
             now={now}
+            focusMode={focusMode}
+            onToggleFocus={() => setFocusMode((v) => !v)}
             H={H}
             canUndo={canUndo}
             timerApi={timerApi}
@@ -312,7 +416,7 @@ export default function HomePage() {
         />
       )}
 
-      {tab === "tests" && <Tests tests={state.tests} categories={state.categories} update={update} />}
+      {tab === "tests" && <Tests tests={state.tests} update={update} />}
 
       {tab === "settings" && <Settings state={state} update={update} onReplace={replace} onReset={reset} />}
     </main>
