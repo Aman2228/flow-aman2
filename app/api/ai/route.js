@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-const MODEL = "gemini-2.5-flash";
+const MODEL = "gemini-3.5-flash";
 
 async function callGemini(parts, jsonMode = false) {
   const apiKey = process.env.GEMINI_API_KEY;
