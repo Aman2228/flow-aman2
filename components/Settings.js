@@ -1,11 +1,11 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { EVENT_KINDS } from "../lib/data";
+import { ENERGY_LEVELS, EVENT_KINDS } from "../lib/data";
 import { WEEK_ORDER, DAY_FULL, uid, fmtHours, toMin, dateToStr } from "../lib/time";
 import { CategorySelect, Field, NumInput, catInfo } from "./ui";
 
-const PALETTE = ["#8E4EC6", "#0E9AA7", "#E8743B", "#D6336C", "#5C6F82", "#4C9F5A", "#C9A227", "#3B5BDB", "#B8483B"];
+const PALETTE = ["#4fd8c4", "#5FA8D3", "#B98BC9", "#7FBF9E", "#C9A66B", "#9AA5B1", "#E8743B", "#D6336C"];
 
 export default function Settings({ state, update, onReplace, onReset }) {
   const { settings, categories, events, patterns } = state;
@@ -15,7 +15,6 @@ export default function Settings({ state, update, onReplace, onReset }) {
 
   const setSetting = (key, value) => update((s) => ({ ...s, settings: { ...s.settings, [key]: value } }));
 
-  // -- Sections ---------------------------------------------------------------
   const patchCategory = (id, patch) =>
     update((s) => ({ ...s, categories: s.categories.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
 
@@ -24,7 +23,14 @@ export default function Settings({ state, update, onReplace, onReset }) {
       ...s,
       categories: [
         ...s.categories,
-        { id: uid("cat"), label: "New section", color: PALETTE[s.categories.length % PALETTE.length], target: 0, hint: "" },
+        {
+          id: uid("cat"),
+          label: "New section",
+          color: PALETTE[s.categories.length % PALETTE.length],
+          target: 0,
+          energy: "steady",
+          hint: "",
+        },
       ],
     }));
   }
@@ -40,7 +46,6 @@ export default function Settings({ state, update, onReplace, onReset }) {
     }));
   }
 
-  // -- Weekly routine -----------------------------------------------------------
   const patchEvent = (id, patch) =>
     update((s) => ({ ...s, events: s.events.map((e) => (e.id === id ? { ...e, ...patch } : e)) }));
 
@@ -62,7 +67,6 @@ export default function Settings({ state, update, onReplace, onReset }) {
 
   const removeEvent = (id) => update((s) => ({ ...s, events: s.events.filter((e) => e.id !== id) }));
 
-  // -- Daily pattern -------------------------------------------------------------
   const setPattern = (day, list) => update((s) => ({ ...s, patterns: { ...s.patterns, [day]: list } }));
 
   function changeSlot(day, index, value) {
@@ -88,7 +92,6 @@ export default function Settings({ state, update, onReplace, onReset }) {
     setMessage(`Copied ${DAY_FULL[copyFrom]}'s pattern to every day.`);
   }
 
-  // -- Backup ------------------------------------------------------------------
   function exportData() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -128,19 +131,19 @@ export default function Settings({ state, update, onReplace, onReset }) {
     <div className="stack">
       <p className="note">
         Nothing here is fixed. Changes apply to days you have not edited yet. For a day you already changed, open it and use
-        “Rebuild from my template”.
+        “More → Rebuild from template”.
       </p>
 
       <section className="panel">
-        <h2>You and the deadline</h2>
+        <h2>You and your target</h2>
         <div className="formGrid">
           <Field label="Your name">
             <input value={settings.name} onChange={(e) => setSetting("name", e.target.value)} />
           </Field>
-          <Field label="Countdown label">
+          <Field label="Target / milestone name">
             <input value={settings.examName} onChange={(e) => setSetting("examName", e.target.value)} />
           </Field>
-          <Field label="Countdown date">
+          <Field label="Target date">
             <input type="date" value={settings.examDate} onChange={(e) => setSetting("examDate", e.target.value)} />
           </Field>
           <Field label="Time display">
@@ -154,7 +157,7 @@ export default function Settings({ state, update, onReplace, onReset }) {
 
       <section className="panel">
         <h2>Day rhythm</h2>
-        <p className="muted">How the auto-planner packs sessions and breaks into the free gaps of a day.</p>
+        <p className="muted">How the auto-planner packs sessions, buffers, and energy windows into the free gaps of a day.</p>
         <div className="formGrid">
           <Field label="Planning starts">
             <input type="time" value={settings.dayStart} onChange={(e) => setSetting("dayStart", e.target.value)} />
@@ -174,8 +177,32 @@ export default function Settings({ state, update, onReplace, onReset }) {
           <Field label="Long break (min)">
             <NumInput value={settings.longBreak} min={0} max={120} onChange={(v) => setSetting("longBreak", v)} />
           </Field>
-          <Field label="Long break after every … sessions">
+          <Field label="Long break / buffer after every … sessions">
             <NumInput value={settings.longEvery} min={1} max={10} onChange={(v) => setSetting("longEvery", v)} />
+          </Field>
+          <Field label="Buffer / flex block (min)">
+            <NumInput value={settings.bufferMins ?? 30} min={0} max={120} onChange={(v) => setSetting("bufferMins", v)} />
+          </Field>
+          <Field label="Peak focus starts">
+            <input type="time" value={settings.peakStart || "09:00"} onChange={(e) => setSetting("peakStart", e.target.value)} />
+          </Field>
+          <Field label="Peak focus ends">
+            <input type="time" value={settings.peakEnd || "13:00"} onChange={(e) => setSetting("peakEnd", e.target.value)} />
+          </Field>
+          <Field label="Low-energy starts">
+            <input type="time" value={settings.lowStart || "18:00"} onChange={(e) => setSetting("lowStart", e.target.value)} />
+          </Field>
+          <Field label="Low-energy ends">
+            <input type="time" value={settings.lowEnd || "23:00"} onChange={(e) => setSetting("lowEnd", e.target.value)} />
+          </Field>
+          <Field label="Auto-sort by energy" className="wide">
+            <select
+              value={settings.autoSortEnergy !== false ? "on" : "off"}
+              onChange={(e) => setSetting("autoSortEnergy", e.target.value === "on")}
+            >
+              <option value="on">On — put Peak-focus sessions earliest, Low-energy last</option>
+              <option value="off">Off — follow my exact daily pattern order</option>
+            </select>
           </Field>
         </div>
       </section>
@@ -187,7 +214,6 @@ export default function Settings({ state, update, onReplace, onReset }) {
             Add a section
           </button>
         </div>
-        <p className="muted">Rename them, recolour them, set hours per week, or add your own (GK, current affairs, anything).</p>
         <ul className="plainList">
           {categories.map((c) => (
             <li key={c.id} className="rowCard">
@@ -200,6 +226,15 @@ export default function Settings({ state, update, onReplace, onReset }) {
                 </Field>
                 <Field label="Target (hours per week)">
                   <NumInput value={c.target} min={0} max={100} step={0.5} onChange={(v) => patchCategory(c.id, { target: v })} />
+                </Field>
+                <Field label="Energy demand">
+                  <select value={c.energy || "steady"} onChange={(e) => patchCategory(c.id, { energy: e.target.value })}>
+                    {ENERGY_LEVELS.map((en) => (
+                      <option key={en.id} value={en.id}>
+                        {en.label}
+                      </option>
+                    ))}
+                  </select>
                 </Field>
                 <Field label="Default note for its sessions" className="wide">
                   <input value={c.hint || ""} onChange={(e) => patchCategory(c.id, { hint: e.target.value })} />
@@ -223,10 +258,6 @@ export default function Settings({ state, update, onReplace, onReset }) {
             Add to routine
           </button>
         </div>
-        <p className="muted">
-          Meals, tea, lectures, labs, the TA tutorial. The planner works around these. Mark one as a study session and it counts
-          toward your targets.
-        </p>
         <ul className="plainList">
           {events.map((e) => (
             <li key={e.id} className="rowCard">
@@ -276,11 +307,6 @@ export default function Settings({ state, update, onReplace, onReset }) {
 
       <section className="panel">
         <h2>Sessions each day</h2>
-        <p className="muted">
-          The list is the day. Each item is one study session, in order, starting from the first free gap. Add slots for a
-          heavier day, remove slots for a lighter one, reorder with the arrows.
-        </p>
-
         <div className="inlineFields">
           <Field label="Copy the pattern of">
             <select value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
@@ -342,9 +368,7 @@ export default function Settings({ state, update, onReplace, onReset }) {
 
       <section className="panel">
         <h2>Backup</h2>
-        <p className="muted">
-          Everything is saved in this browser only. Download a backup now and then, or to move to another phone or laptop.
-        </p>
+        <p className="muted">Download a JSON backup now and then as a safety net.</p>
         <div className="btnRow">
           <button className="btn primary" onClick={exportData}>
             Download backup
